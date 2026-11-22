@@ -1,5 +1,8 @@
 
 DEF main
-loc_id(0)_INT = LOADIMM #12
-loc_id(1)_INT = LOADIMM #19
+REF[v0] = STACK #40
+loc_id(3)_STRUCT[5] = REF[v0] ADD #0
+loc_id(4)_PTR_STRUCT_depth{1} = loc_id(3)_STRUCT[5] ADD #0
+loc_id(5)_LITERAL = LOADIMM #6
+STORE loc_id(5)_LITERAL -> loc_id(4)_PTR_STRUCT_depth{1}
 RET #0

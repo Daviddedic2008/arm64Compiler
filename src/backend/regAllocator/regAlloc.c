@@ -32,13 +32,6 @@ void printRanges(){ const sizedPool p = ranges;
 	}
 }
 
-bool validType(const symbol s){
-	switch(s.type){
-		case defaultSymbol: case member: case local: case arg: case temp: case global: return 1;
-		default: return 0;
-	}
-}
-
 bool sameSymbol(const symbol s1, const symbol s2){return s1.vReg == s2.vReg && s1.type == s2.type;}
 
 typedef struct{

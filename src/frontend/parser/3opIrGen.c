@@ -360,7 +360,7 @@ symbol linearizeNode(const linData dat){
 				symbol o1 = linearizeNode((linData){n->firstChild, nullSymbol, .valType = dat.valType});
 				symbol o2 = linearizeNode((linData){n->firstChild->sibling, nullSymbol, 0});
 				const uint32_t parentInstanceId = o1.vType.structIn;
-				if(dat.valType == lvalue){
+				if(dat.valType == lvalue && o1.vType.isAddr){
 					symbol vr = newVReg((varType){.type = vregStruct, .ptrDepth = 1});
 					vr.vType.isAddr = dat.valType == lvalue;
 					emitQuad((quad){.op = ADD, .o1 = vr, .o2 = o1, .o3 = (symbol){.type = literalSymbol, .vReg = getStructMemberSymbol(o1.vType.sData, o2.vType.name)->vType.localOff}});
@@ -743,20 +743,37 @@ void referenceOptimizationPass(){
 	}
 }
 
+bool validType(const symbol s){
+	switch(s.type){
+		case defaultSymbol: case member: case local: case arg: case temp: case global: return 1;
+		default: return 0;
+	}
+}
+
+bool resolvableType(const symbol s){
+	switch(s.type){
+		case literalSymbol: case refSymbol: return 1;
+	} return 0;
+}
+
 void constantFoldingPass(){
 	quad* prevOp;
 	uint32_t qi = 0; const uint32_t lm = quadPool.used/sizeof(quad); for(quad* q = (quad*)quadPool.pool; qi < lm; qi++, q++){
 		if(qi) switch(q->op){
 			case ADD: case SUB:{
 				const bool isChain = compareSymbols(q->o2, prevOp->o1) ? q->o3.type == literalSymbol : (compareSymbols(q->o3, prevOp->o1) ? q->o2.type == literalSymbol : 0);
-				if(isChain && (prevOp->o2.type == literalSymbol || prevOp->o3.type == literalSymbol)){
-					symbol* newOpReg;
-					symbol* const literalC = q->o2.type == literalSymbol ? (newOpReg = &q->o3, &q->o2) : (newOpReg = &q->o2, &q->o3);
-					if((prevOp->op == ADD || prevOp->op == SUB)){
-						literalC->vReg += (prevOp->op == SUB ? -1 : 1) * ((prevOp->o2.type == literalSymbol) ? (*newOpReg = prevOp->o3, prevOp->o2.vReg) : (*newOpReg = prevOp->o2, prevOp->o3.vReg));
-					}else if(prevOp->o2.type == literalSymbol && prevOp->o3.type == invalidSymbol){
-						const uint32_t lvc = literalC->vReg;
-						*q = (quad){.op = LOADIMM, .o1 = q->o1, .o2 = (symbol){.type = literalSymbol, .vReg = lvc + prevOp->o2.vReg}};
+				if(prevOp->o2.type == literalSymbol || prevOp->o3.type == literalSymbol){
+					symbol* newOpReg; symbol* const literalC = q->o2.type == literalSymbol ? (newOpReg = &q->o3, &q->o2) : (newOpReg = &q->o2, &q->o3);
+					if(isChain){
+						if((prevOp->op == ADD || prevOp->op == SUB)){
+							literalC->vReg += (prevOp->op == SUB ? -1 : 1) * ((prevOp->o2.type == literalSymbol) ? (*newOpReg = prevOp->o3, prevOp->o2.vReg) : (*newOpReg = prevOp->o2, prevOp->o3.vReg));
+						}else if(prevOp->o2.type == literalSymbol && prevOp->o3.type == invalidSymbol && validType(prevOp->o1)){
+							const uint32_t lvc = literalC->vReg;
+							*q = (quad){.op = LOADIMM, .o1 = q->o1, .o2 = (symbol){.type = literalSymbol, .vReg = lvc + prevOp->o2.vReg}};
+							break;
+						}
+					}if(literalC->vReg == 0){
+						*q = (quad){.op = q->o2.type == refSymbol ? LOADIMM : MOV, .o1 = q->o1, .o2 = *newOpReg};
 					}
 				}
 				break;
@@ -806,7 +823,7 @@ arena linearizeAST(const node* baseNode){
 	curTempVReg = getUsedVRegs(); fncsEncountered = 0;
 	linearizeNode((linData){baseNode, nullSymbol, 0});
 	//referenceOptimizationPass(); wrong for now
-	constantFoldingPass();
+	//constantFoldingPass();
 	numQuads = quadPool.used/sizeof(quad);
 	generateIndexedLabels();
 	return quadPool;

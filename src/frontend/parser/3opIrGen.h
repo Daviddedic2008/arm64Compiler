@@ -53,3 +53,5 @@ uint32_t getLabelQID(const uint32_t lbl);
 uint32_t getCFGBreaks();
 
 uint32_t getNumQuads();
+
+bool validType(const symbol s);
