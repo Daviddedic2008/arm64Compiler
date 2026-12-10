@@ -493,13 +493,14 @@ int64_t evalOp(const quad q){
 	}
 }
 
-void foldConstantExpr(){
+bool foldConstantExpr(){ bool ret = 0;
 	arena quadArena = *getQuadArena();
 	quad* q = quadArena.pool; for(uint32_t qi = 0; qi < quadArena.used / sizeof(quad); qi++, q++){
-		if(q->o2.type == literalSymbol && q->o3.type == literalSymbol){
+		if(q->o2.type == literalSymbol && q->o3.type == literalSymbol){ ret = 1;
 			q->o2 = (symbol){.type = literalSymbol, .val = evalOp(*q)}; q->op = MOV; q->o3 = (symbol){.type = invalidSymbol}; 
 		}
 	}
+	return ret;
 }
 
 void constantPropagationPass(block** postOrderTraversal){
@@ -785,9 +786,10 @@ void allocFunction(const uint32_t startQ, uint32_t* const endQ, uint32_t* const 
 	scratchState ps = saveState();
 	block** postorder = constructBlocks(startQ, *endQ, fID, reconstructR, &numBlocks);
 	refInsertions(postorder, endQ, nq);
-	foldConstantExpr();
-	constantPropagationPass(postorder);
-	foldConstantExpr();
+	bool constC; do{
+		constantPropagationPass(postorder);
+		constC = foldConstantExpr();
+	}while(constC);
 	bool spilled = 0; do{
 		scratchState s = saveState();
 		curFnStart = startQ; curFnEnd = *endQ;

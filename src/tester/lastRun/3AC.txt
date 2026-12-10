@@ -1,6 +1,6 @@
 
 DEF main
 loc_id(0)_INT = MOV #5
-loc_id(1)_INT = loc_id(0)_INT ADD #6
-loc_id(2)_INT = MOV loc_id(0)_INT
+loc_id(1)_INT = loc_id(0)_INT ADD #5
+loc_id(2)_INT = loc_id(1)_INT ADD #6
 RET #0
