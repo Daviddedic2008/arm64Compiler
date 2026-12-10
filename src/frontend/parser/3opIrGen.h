@@ -55,3 +55,5 @@ uint32_t getCFGBreaks();
 uint32_t getNumQuads();
 
 bool validType(const symbol s);
+
+void constantFoldingPass();

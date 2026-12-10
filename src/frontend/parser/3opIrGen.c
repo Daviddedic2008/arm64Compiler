@@ -281,7 +281,7 @@ symbol linearizeNode(const linData dat){
 		else if(targetReg.vReg != -1 && targetReg.type != label){
 			if(targetReg.vType.isAddr){ 
 				const symbol tmpV = newVReg(tmpLit.vType);
-				emitQuad((quad){.op = LOADIMM, .o1 = tmpV, .o2 = tmpLit});
+				emitQuad((quad){.op = MOV, .o1 = tmpV, .o2 = tmpLit});
 				emitQuad((quad){.op = STORE, .o3 = targetReg, .o2 = tmpV, .o1 = targetReg.type == refSymbol ? (symbol){.type = physical, .vReg = 31} : nullSymbol});
 			} else{emitQuad((quad){.op = MOV, .o1 = targetReg, .o2 = tmpLit}); *(n->symbolData) = targetReg;}
 		}
@@ -312,7 +312,7 @@ symbol linearizeNode(const linData dat){
 				if(targetReg.vType.isAddr && targetReg.type != label){secondaryTarget = targetReg; targetReg.vType.ptrDepth -= (targetReg.vType.ptrDepth != 0); targetReg = newVReg(targetReg.vType);}
 				if(o1.type == literalSymbol && o2.type == literalSymbol){
 					const int64_t immR = evalImm(n->val.type, o1, o2); if(targetReg.vReg == -1) return (symbol){.type = literalSymbol, .vReg = immR};
-					emitQuad((quad){.op = LOADIMM, .o1 = targetReg, .o2 = (symbol){.type = literalSymbol, .vReg = immR}});
+					emitQuad((quad){.op = MOV, .o1 = targetReg, .o2 = (symbol){.type = literalSymbol, .vReg = immR}});
 					goto skipOriginalOp;
 				}
 				if(targetReg.vReg == -1 && targetReg.type != label){secondaryTarget = targetReg; targetReg.vType.ptrDepth -= (targetReg.vType.ptrDepth != 0); targetReg = newVReg(targetReg.vType);}
@@ -361,7 +361,7 @@ symbol linearizeNode(const linData dat){
 				symbol o2 = linearizeNode((linData){n->firstChild->sibling, nullSymbol, 0});
 				const uint32_t parentInstanceId = o1.vType.structIn;
 				if(dat.valType == lvalue && o1.vType.isAddr){
-					symbol vr = newVReg((varType){.type = vregStruct, .ptrDepth = 1});
+					symbol vr = newVReg((varType){.type = vregStruct, .sData = o2.vType.sData, .ptrDepth = 1});
 					vr.vType.isAddr = dat.valType == lvalue;
 					emitQuad((quad){.op = ADD, .o1 = vr, .o2 = o1, .o3 = (symbol){.type = literalSymbol, .vReg = getStructMemberSymbol(o1.vType.sData, o2.vType.name)->vType.localOff}});
 					return vr;
@@ -459,7 +459,7 @@ symbol linearizeNode(const linData dat){
 			case opLogicalAnd:{
 				symbol resultReg; if(!isConditional){ secondaryTarget = targetReg;
 					resultReg = ((targetReg.vReg == -1 || targetReg.vType.isAddr) && targetReg.type != label) ? newVReg((varType){.type = vregInt}) : targetReg;
-					emitQuad((quad){.op = LOADIMM, .o1 = resultReg, .o2 = (symbol){.type = literalSymbol, .vReg = 0}});
+					emitQuad((quad){.op = MOV, .o1 = resultReg, .o2 = (symbol){.type = literalSymbol, .vReg = 0}});
 				}
 				const symbol o1 = linearizeNode((linData){n->firstChild, targetReg, 1});
 				const symbol labelSkip = targetReg.type == label ? targetReg : (o1.type == label ? o1 : (symbol){.type = label, .vReg = numLabels++});
@@ -468,7 +468,7 @@ symbol linearizeNode(const linData dat){
 				resultReg.vType = combineTypes(o1.vType, o2.vType);
 				if(o2.type != label) emitQuad((quad){.op = JMPCND, .o1 = labelSkip, .o2 = o2});
 				if(!isConditional){
-					emitQuad((quad){.op = LOADIMM, .o1 = resultReg, .o2 = (symbol){.type = literalSymbol, .vReg = 1}});
+					emitQuad((quad){.op = MOV, .o1 = resultReg, .o2 = (symbol){.type = literalSymbol, .vReg = 1}});
 					emitQuad((quad){.op = SETLABEL, .o1 = labelSkip});
 				} if(secondaryTarget.vType.isAddr){
 					emitQuad((quad){.op = STORE, .o1 = secondaryTarget, .o2 = resultReg});
@@ -478,7 +478,7 @@ symbol linearizeNode(const linData dat){
 			case opLogicalOr:{
 				symbol resultReg; if(!isConditional){ secondaryTarget = targetReg;
 					resultReg = ((targetReg.vReg == -1 || targetReg.vType.isAddr) && targetReg.type != label) ? newVReg((varType){.type = vregInt}) : targetReg;
-					emitQuad((quad){.op = LOADIMM, .o1 = resultReg, .o2 = (symbol){.type = literalSymbol, .vReg = 1}});
+					emitQuad((quad){.op = MOV, .o1 = resultReg, .o2 = (symbol){.type = literalSymbol, .vReg = 1}});
 				}
 				const symbol labelTrue = (symbol){.type = label, .vReg = numLabels++};
 				const symbol o1 = linearizeNode((linData){n->firstChild, targetReg, 1});
@@ -488,7 +488,7 @@ symbol linearizeNode(const linData dat){
 				if(o2.type != label) emitQuad((quad){.op = JMPCND, .o1 = labelTrue, reverseFlag(o2)});
 				resultReg.vType = combineTypes(o1.vType, o2.vType);
 				if(!isConditional){
-					emitQuad((quad){.op = LOADIMM, .o1 = resultReg, .o2 = (symbol){.type = literalSymbol, .vReg = 0}});
+					emitQuad((quad){.op = MOV, .o1 = resultReg, .o2 = (symbol){.type = literalSymbol, .vReg = 0}});
 				} else emitQuad((quad){.op = JMP, .o1 = labelSkip});
 				emitQuad((quad){.op = SETLABEL, .o1 = labelTrue});
 				if(secondaryTarget.vType.isAddr){
@@ -607,6 +607,25 @@ symbol linearizeNode(const linData dat){
 					linearizeNode((linData){n->firstChild->sibling, nullSymbol, 0});
 					emitQuad((quad){.op = SETLABEL, .o1 = sf});
 					const symbol o1 = reverseFlag(linearizeNode((linData){n->firstChild, sb, 1}));
+					if(o1.type == flag) emitQuad((quad){.op = JMPCND, sl, o1});
+					else emitQuad((quad){.op = JMP, .o1 = sl});
+					emitQuad((quad){.op = SETLABEL, sb});
+					curEndLbl = prevEndL; curStartLbl = prevStartL;
+					break;
+				}
+				case keywordFor:{
+					const uint32_t lblLoop = numLabels++, lblInitial = numLabels++, lblBreak = numLabels++; 
+					const uint32_t prevEndL = curEndLbl, prevStartL = curStartLbl; curEndLbl = lblBreak; curStartLbl = lblInitial;
+					const symbol sl = (symbol){.type = label, .vReg = lblLoop};
+					const symbol sf = (symbol){.type = label, .vReg = lblInitial};
+					const symbol sb = (symbol){.type = label, .vReg = lblBreak};
+					linearizeNode((linData){n->firstChild, nullSymbol, 0});
+					emitQuad((quad){.op = JMP, .o1 = sf});
+					emitQuad((quad){.op = SETLABEL, .o1 = sl});
+					linearizeNode((linData){n->firstChild->sibling->sibling->sibling, nullSymbol, 0});
+					linearizeNode((linData){n->firstChild->sibling->sibling, nullSymbol, 0});
+					emitQuad((quad){.op = SETLABEL, .o1 = sf});
+					const symbol o1 = reverseFlag(linearizeNode((linData){n->firstChild->sibling, sb, 1}));
 					if(o1.type == flag) emitQuad((quad){.op = JMPCND, sl, o1});
 					else emitQuad((quad){.op = JMP, .o1 = sl});
 					emitQuad((quad){.op = SETLABEL, sb});
@@ -769,11 +788,11 @@ void constantFoldingPass(){
 							literalC->vReg += (prevOp->op == SUB ? -1 : 1) * ((prevOp->o2.type == literalSymbol) ? (*newOpReg = prevOp->o3, prevOp->o2.vReg) : (*newOpReg = prevOp->o2, prevOp->o3.vReg));
 						}else if(prevOp->o2.type == literalSymbol && prevOp->o3.type == invalidSymbol && validType(prevOp->o1)){
 							const uint32_t lvc = literalC->vReg;
-							*q = (quad){.op = LOADIMM, .o1 = q->o1, .o2 = (symbol){.type = literalSymbol, .vReg = lvc + prevOp->o2.vReg}};
+							*q = (quad){.op = MOV, .o1 = q->o1, .o2 = (symbol){.type = literalSymbol, .vReg = lvc + prevOp->o2.vReg}};
 							break;
 						}
 					}if(literalC->vReg == 0){
-						*q = (quad){.op = q->o2.type == refSymbol ? LOADIMM : MOV, .o1 = q->o1, .o2 = *newOpReg};
+						*q = (quad){.op = MOV, .o1 = q->o1, .o2 = *newOpReg};
 					}
 				}
 				break;

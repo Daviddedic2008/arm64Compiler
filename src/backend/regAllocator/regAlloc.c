@@ -5,7 +5,14 @@
 #include <string.h>
 #include "../../tester/testGen.h"
 
-#define BITVEC_WORDS 16
+
+#define MAX_NUM_VREGS 1024
+
+#if(MAX_NUM_VREGS % 64)
+	#define BITVEC_WORDS (MAX_NUM_VREGS/64 + 1)
+#else
+	#define BITVEC_WORDS (MAX_NUM_VREGS/64)
+#endif
 
 #define stackStep 2048
 sizedPool vRegStack; uint32_t curStackPos = 0;
@@ -49,8 +56,13 @@ typedef struct{
 	uint64_t arr[BITVEC_WORDS];
 }bva;
 
-// CHANGED: 1 -> 1ULL, (1 << 32+) is UB and dropped every vReg with bit%64 >= 31
+typedef struct wva{
+	int64_t val[MAX_NUM_VREGS];
+	bva mask;
+}wva;
+
 #define SET_BIT_BVA(bvar, bit) (bvar).arr[(bit)/64] |= (1ULL << ((bit) % 64)), (bvar)
+#define CLEAR_BIT_BVA(bvar, bit) (bvar).arr[(bit)/64] &= ~(1ULL << ((bit) % 64)), (bvar)
 #define CHECK_BIT_BVA(bvar, bit) (((bvar).arr[(bit)/64] & (1ULL << ((bit) % 64))) != 0)
 
 bva UBVA(bva bva1, const bva bva2){
@@ -58,9 +70,25 @@ bva UBVA(bva bva1, const bva bva2){
 	return bva1;
 }
 
+wva UWVA(wva w1, const wva w2){
+	w1.mask = UBVA(w1.mask, w2.mask);
+	for(uint32_t vr = 0; vr < MAX_NUM_VREGS; vr++){
+		if(w1.val[vr] != w2.val[vr]) CLEAR_BIT_BVA(w1.mask, vr);
+	}
+	return w1;
+}
+
 bva ABVA(bva bva1, const bva bva2){
 	for(uint32_t u64 = 0; u64 < BITVEC_WORDS; u64++) bva1.arr[u64] &= bva2.arr[u64];
 	return bva1;
+}
+
+wva AWVA(wva w1, const wva w2){
+	w1.mask = ABVA(w1.mask, w2.mask);
+	for(uint32_t vr = 0; vr < MAX_NUM_VREGS; vr++){
+		if(w1.val[vr] != w2.val[vr]) CLEAR_BIT_BVA(w1.mask, vr);
+	}
+	return w1;
 }
 
 bva NBVA(bva bva1, const bva bva2){
@@ -74,9 +102,20 @@ bva SBBVA(const uint32_t bit){
 	bva ret = (bva){0}; return SET_BIT_BVA(ret, bit);
 }
 
+bva FBVA(){
+	bva ret; for(uint32_t w = 0; w < BITVEC_WORDS; w++) ret.arr[w] = ~0ULL;
+	return ret;
+}
+
 bool EQBVA(const bva bva1, const bva bva2){
 	for(uint32_t u64 = 0; u64 < BITVEC_WORDS; u64++) if(bva1.arr[u64] != bva2.arr[u64]) return 0;
 	return 1;
+}
+
+bool EQWVA(const wva w1, const wva w2){
+	for(uint32_t vr = 0; vr < MAX_NUM_VREGS; vr++){
+		if(CHECK_BIT_BVA(w1.mask, vr) ^ CHECK_BIT_BVA(w2.mask, vr) || w1.val[vr] != w2.val[vr]) return 0;
+	} return 1;
 }
 
 void printBVA(const bva b){
@@ -93,6 +132,8 @@ typedef struct block{
 	uint32_t numPBranches, refVisit;
 	struct block** pBranches;
 	bva liveOut, liveIn;
+	wva constIn, constOut, genConst;
+	bva killConst;
 	bva def, use;
 	bva refIn, refOut;
 }block;
@@ -253,6 +294,19 @@ void compUseDefRef(block* b){
 	}
 }
 
+void compConstants(block* b){
+    b->constOut = (wva){0}; b->killConst = (bva){0};
+	const quad* q = (quad*)(getQuadArena()->pool) + b->q1; for(uint32_t qo = b->q1; qo < b->q2; qo++, q++){
+	    if(isWriteQuad(q->op)){
+			if(q->op == MOV && q->o2.type == literalSymbol){
+    	        SET_BIT_BVA(b->constOut.mask, q->o1.vReg); b->constOut.val[q->o1.vReg] = q->o2.val;
+    	    } else{
+				CLEAR_BIT_BVA(b->constOut.mask, q->o1.vReg); SET_BIT_BVA(b->killConst, q->o1.vReg);
+			}
+		}
+	} b->genConst = b->constOut;
+}
+
 uint32_t blocksTraversed = 0;
 void postOrderBlocks(block** postOrderTraversal, block* curBlock, const uint32_t numBlocks){
 	if(!curBlock || curBlock->visitNum) return;
@@ -312,7 +366,7 @@ void insertWrapper(quad* q, const uint32_t qId, uint32_t* const endQ, uint32_t* 
 				symbol po = {0};
 				if(CHECK_BIT_BVA(wrapBva, b)){
 					if(validType(q->o2) && q->o2.vReg == b){
-						po = q->o2; 
+						po = q->o2;
 					}
 					else if(validType(q->o3) && q->o3.vReg == b){
 						po = q->o3;
@@ -372,14 +426,14 @@ block** constructBlocks(const uint32_t startQ, const uint32_t endQ, const uint32
 	const w64* w64ids = ((w64*)jumpIds.data); uint32_t blocksCnstr = 0;
 	int64_t i1 = 0, i2 = 0; do{
 		block newBlock = (block){.q1 = (i1 == i2) ? (i1--, startQ) : w64ids[i1].w1, .q2 = numQids ? w64ids[i2].w1 : endQ-1, .lId = blocksCnstr};
-		compUseDefRef(&newBlock);
+		compUseDefRef(&newBlock); compConstants(&newBlock);
 		const quad endQ = ((quad*)(quadArena->pool))[newBlock.q2];
 		const uint32_t npb = 1 + endQ.op == JMPCND;
 		activeBlocks[blocksCnstr++] = newBlock;
 		i2++, i1++;
 	}while(i2 < numQids); if(blocksCnstr != expectedNB){
 		block newBlock = (block){.q1 = lastQid, .q2 = endQ-1, .lId = blocksCnstr};
-		compUseDefRef(&newBlock);
+		compUseDefRef(&newBlock); compConstants(&newBlock);
 		activeBlocks[blocksCnstr++] = newBlock;
 	}
 	for(uint32_t bId = 0; bId < blocksCnstr; bId++){
@@ -430,6 +484,58 @@ block** constructBlocks(const uint32_t startQ, const uint32_t endQ, const uint32
 	return postOrderTraversal;
 }
 
+int64_t evalOp(const quad q){
+	switch(q.op){
+		case ADD: return q.o2.val + q.o3.val;
+		case SUB: return q.o2.val - q.o3.val;
+		case MUL: return q.o2.val * q.o3.val;
+		case DIV: return q.o2.val / q.o3.val;
+	}
+}
+
+void foldConstantExpr(){
+	arena quadArena = *getQuadArena();
+	quad* q = quadArena.pool; for(uint32_t qi = 0; qi < quadArena.used / sizeof(quad); qi++, q++){
+		if(q->o2.type == literalSymbol && q->o3.type == literalSymbol){
+			q->o2 = (symbol){.type = literalSymbol, .val = evalOp(*q)}; q->op = MOV; q->o3 = (symbol){.type = invalidSymbol}; 
+		}
+	}
+}
+
+void constantPropagationPass(block** postOrderTraversal){
+	quad* quadArena = (quad*)(getQuadArena()->pool);
+	bool constChanged;
+	for(int64_t i = 0; i < blocksTraversed - 1; i++) postOrderTraversal[i]->constIn.mask = FBVA();
+	do{constChanged = 0;
+		for(int64_t i = blocksTraversed - 1; i >= 0; i--){
+			block* curBlock = postOrderTraversal[i];
+			const wva ti = curBlock->constIn; const wva to = curBlock->constOut;
+			wva tmpi = ti; tmpi.mask = NBVA(tmpi.mask, curBlock->killConst);
+			for(uint32_t c = 0; c < curBlock->numPBranches; c++){
+				curBlock->pBranches[c]->constIn = AWVA(curBlock->constOut, curBlock->pBranches[c]->constIn);
+			} curBlock->constOut = UWVA(curBlock->genConst, tmpi);
+			if(!EQWVA(curBlock->constIn, ti) || !EQWVA(curBlock->constOut, to)) constChanged = 1;
+		}
+	}while(constChanged);
+	block* curBlock = *postOrderTraversal; for(int64_t i = blocksTraversed-1; i >= 0; i--, curBlock = postOrderTraversal[i]){
+		wva curConst = curBlock->constIn;
+		quad* q = quadArena + curBlock->q1; for(uint32_t qi = curBlock->q1; qi <= curBlock->q2; qi++, q++){
+			bva reads = findReads(*q);
+			for(uint32_t vr = 0; vr < MAX_NUM_VREGS; vr++) if(CHECK_BIT_BVA(reads, vr) && CHECK_BIT_BVA(curConst.mask, vr)){
+				if(validType(q->o2) && q->o2.vReg == vr) q->o2 = (symbol){.type = literalSymbol, .vReg = curConst.val[vr]};
+				else q->o3 = (symbol){.type = literalSymbol, .vReg = curConst.val[vr]};
+			}
+			if(isWriteQuad(q->op)){
+				if(q->op == MOV && q->o2.type == literalSymbol){
+					SET_BIT_BVA(curConst.mask, q->o1.vReg); curConst.val[q->o1.vReg] = q->o2.val;
+				} else{
+					CLEAR_BIT_BVA(curConst.mask, q->o1.vReg);
+				}
+			}
+		}
+	}
+}
+
 void refInsertions(block** postOrderTraversal, uint32_t* const endQ, uint32_t* const nq){
 	quad* quadArena = (quad*)(getQuadArena()->pool);
 	bool refChanged = 1;
@@ -444,7 +550,7 @@ void refInsertions(block** postOrderTraversal, uint32_t* const endQ, uint32_t* c
 			}
 			if(!EQBVA(curBlock->refIn, ti) || !EQBVA(curBlock->refOut, to)) refChanged = 1;
 		}
-	} bva accumulateWrites = (bva){0}; 
+	} bva accumulateWrites = (bva){0};
 	block* curBlock = *postOrderTraversal; for(int64_t i = blocksTraversed-1; i >= 0; i--, curBlock = postOrderTraversal[i]){
 		bva curRef = curBlock->refIn; bva blockAcc = accumulateWrites;
 		quad* q = quadArena + curBlock->q1; for(uint32_t qi = curBlock->q1; qi <= curBlock->q2; qi++, q++){
@@ -679,6 +785,9 @@ void allocFunction(const uint32_t startQ, uint32_t* const endQ, uint32_t* const 
 	scratchState ps = saveState();
 	block** postorder = constructBlocks(startQ, *endQ, fID, reconstructR, &numBlocks);
 	refInsertions(postorder, endQ, nq);
+	foldConstantExpr();
+	constantPropagationPass(postorder);
+	foldConstantExpr();
 	bool spilled = 0; do{
 		scratchState s = saveState();
 		curFnStart = startQ; curFnEnd = *endQ;
@@ -707,4 +816,3 @@ void cfgPassTest(){
 		}
 	}
 }
-	

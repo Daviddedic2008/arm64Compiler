@@ -352,6 +352,19 @@ node* parseWhile(){
 	return whileNode;
 } 
 
+node* parseFor(){
+	node* forNode = addNode(conditionalNode);
+	loopDepth++; expect(parenthesesL);
+	addChildFromPtr(forNode, parseExpression(0)); expect(endStatement);
+	addChildFromPtr(forNode, parseExpression(0)); expect(endStatement); 
+	addChildFromPtr(forNode, parseExpression(0));
+	expect(parenthesesR); expect(curlyBraceL); deepenScope();
+	addChildFromPtr(forNode, parseBody());
+	loopDepth--;
+	forNode->val = (token){.type = keywordFor};
+	return forNode;
+} 
+
 node* parseCase(){
 	node* caseNode = addNode(statementNode);
 	caseNode->val = (token){.type = eatToken().type};
@@ -403,6 +416,7 @@ node* parseBody(){
 			case curlyBraceL: eatToken(); deepenScope(); addChildFromPtr(ret, parseBody()); continue;
 			case keywordIf: eatToken(); addChildFromPtr(ret, parseIf()); continue;
 			case keywordWhile: eatToken(); addChildFromPtr(ret, parseWhile()); continue;
+			case keywordFor: eatToken(); addChildFromPtr(ret, parseFor()); continue;
 			case keywordInt: case keywordChar: case keywordVoid: uint8_t pd = 0; if(peekAdvToken(1).type == opMul) pd = 1;
 			while(peekAdvToken(pd+2).type == opMul){pd++;} if(peekAdvToken(2+pd).type == parenthesesL && peekAdvToken(1+pd).type == identifier){
 				node* tmp = parseFuncDef();

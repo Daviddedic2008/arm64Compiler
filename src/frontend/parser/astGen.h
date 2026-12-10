@@ -30,12 +30,12 @@ typedef struct varType{
 	vregType type;
 	uint32_t ptrDepth, szArr, size, parentStructIn, structIn, localOff;
 	bool isAddr, isMember;
-	token name; 
+	token name;
 	structData* sData;
 }varType;
 
 struct symbol{
-	symbolType type; varType vType; union{int64_t vReg; void* frame;};
+	symbolType type; varType vType; union{int64_t vReg; int64_t val; void* frame;};
 	bool isDirty; uint32_t scopeDepth; uint16_t preferredReg; uint16_t spillCost; uint32_t physicalReg;
 };
 

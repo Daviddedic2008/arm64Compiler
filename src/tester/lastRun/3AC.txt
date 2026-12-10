@@ -1,8 +1,6 @@
 
 DEF main
-REF[v0] = STACK #40
-loc_id(3)_STRUCT[5] = REF[v0] ADD #0
-loc_id(4)_PTR_STRUCT_depth{1} = loc_id(3)_STRUCT[5] ADD #0
-loc_id(5)_LITERAL = LOADIMM #6
-STORE loc_id(5)_LITERAL -> loc_id(4)_PTR_STRUCT_depth{1}
+loc_id(0)_INT = MOV #5
+loc_id(1)_INT = loc_id(0)_INT ADD #6
+loc_id(2)_INT = MOV loc_id(0)_INT
 RET #0
